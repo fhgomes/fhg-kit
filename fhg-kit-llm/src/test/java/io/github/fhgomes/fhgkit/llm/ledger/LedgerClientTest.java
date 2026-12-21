@@ -104,6 +104,60 @@ class LedgerClientTest {
         assertThat(request.body()).startsWith("{\"events\":[{\"id\":\"8f0c1d7e-2b51-4a8e-9a43-1c2f0e9d1a11\"");
     }
 
+    private static QualitySignal signal() {
+        return QualitySignal.builder(ID, Instant.parse("2026-12-21T15:12:03Z"), QualityMetrics.HUMAN_ACCEPTED, 1,
+                QualitySource.HUMAN).label(QualityMetrics.ACCEPTED).build();
+    }
+
+    @Test
+    @DisplayName("should POST quality signals to <base>/api/integration/v1/quality-signals with the same auth")
+    void shouldPostQualitySignals() throws IOException {
+        var client = clientAnswering(202, "{\"accepted\":1,\"duplicates\":0,\"rejected\":[]}");
+
+        var result = client.sendQualitySignals(List.of(signal()));
+
+        assertThat(result.httpStatus()).isEqualTo(202);
+        assertThat(result.accepted()).isEqualTo(1);
+        assertThat(seen).hasSize(1);
+        var request = seen.get(0);
+        assertThat(request.method()).isEqualTo("POST");
+        assertThat(request.path()).isEqualTo("/ai-ledger/api/integration/v1/quality-signals");
+        assertThat(request.authorization()).isEqualTo("Bearer " + KEY);
+        assertThat(request.contentType()).isEqualTo("application/json");
+        assertThat(request.body()).isEqualTo(QualitySignalJson.write(List.of(signal())));
+    }
+
+    @Test
+    @DisplayName("should parse rejections of a quality-signals 202, send nothing for an empty batch, refuse over 500")
+    void shouldParseQualityResultAndLimits() throws IOException {
+        var client = clientAnswering(202, "{\"accepted\":0,\"duplicates\":1,\"rejected\":["
+                + "{\"id\":\"8f0c1d7e-2b51-4a8e-9a43-1c2f0e9d1a11\",\"reason\":\"OCCURRED_AT_TOO_OLD\"}]}");
+
+        var result = client.sendQualitySignals(List.of(signal()));
+        assertThat(result.duplicates()).isEqualTo(1);
+        assertThat(result.rejected()).containsExactly(new SendResult.Rejected(ID, "OCCURRED_AT_TOO_OLD"));
+
+        assertThat(client.sendQualitySignals(List.of()).httpStatus()).isZero();
+        var tooMany = new ArrayList<QualitySignal>();
+        for (int i = 0; i < 501; i++) {
+            tooMany.add(signal());
+        }
+        assertThatIllegalArgumentException().isThrownBy(() -> client.sendQualitySignals(tooMany));
+        assertThat(seen).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("should throw on a non-2xx quality-signals answer without leaking the key")
+    void shouldThrowOnQuality401() throws IOException {
+        var client = clientAnswering(401, "bad key " + KEY);
+
+        assertThatThrownBy(() -> client.sendQualitySignals(List.of(signal())))
+                .isInstanceOfSatisfying(LedgerClientException.class, ex -> {
+                    assertThat(ex.httpStatus()).isEqualTo(401);
+                    assertThat(ex.getMessage()).doesNotContain(KEY);
+                });
+    }
+
     @Test
     @DisplayName("should return the counts and rejections of a 202")
     void shouldParse202() throws IOException {

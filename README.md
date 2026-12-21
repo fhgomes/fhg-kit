@@ -93,6 +93,19 @@ try {
 
 The ledger de-duplicates by event id, so resending a batch whose first attempt actually arrived is safe. The key is only sent in the `Authorization` header; it never appears in exception messages, `toString()` or logs, and redirects are not followed. A batch over 500 events throws `IllegalArgumentException` before any request; an empty batch sends nothing.
 
+### Quality signals
+
+Next to cost, the ledger stores how good an output was: a person accepted it, a judge scored it, a guardrail flagged it. `QualitySignal` is the unit; `QualityMetrics` holds the conventional names.
+
+```java
+var signal = QualitySignal.builder(UUID.randomUUID(), Instant.now(), QualityMetrics.HUMAN_ACCEPTED, 1, QualitySource.HUMAN)
+        .label(QualityMetrics.ACCEPTED).purpose("ENRICH").usageEventId(usageEventId)
+        .attribute("field", "cfpCloses").build();
+SendResult result = client.sendQualitySignals(List.of(signal));   // 1..500, same rules as send()
+```
+
+Same client, key, timeouts and no-retry rule as `send`; the ledger de-duplicates by signal id. Like usage events, a signal carries ids and numbers, never content.
+
 ### Cache-aware cost
 
 Prompt caching changes the price of the same prompt by an order of magnitude, so `TokenUsage` can carry the split. `input` is always the **whole** prompt; `cacheRead` and `cacheWrite` are parts of it.
