@@ -30,7 +30,11 @@ public final class LedgerClient {
     /** Ingest path, resolved against {@link LedgerClientConfig#baseUri()}. */
     static final String INGEST_PATH = "api/integration/v1/usage-events";
 
+    /** Quality-signals path, resolved against {@link LedgerClientConfig#baseUri()}. */
+    static final String QUALITY_PATH = "api/integration/v1/quality-signals";
+
     private final URI endpoint;
+    private final URI qualityEndpoint;
     private final String authorization;
     private final LedgerClientConfig config;
     private final HttpClient http;
@@ -39,6 +43,7 @@ public final class LedgerClient {
     public LedgerClient(LedgerClientConfig config) {
         this.config = Objects.requireNonNull(config, "config");
         this.endpoint = config.baseUri().resolve(INGEST_PATH);
+        this.qualityEndpoint = config.baseUri().resolve(QUALITY_PATH);
         this.authorization = "Bearer " + config.apiKey();
         this.http = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -67,12 +72,38 @@ public final class LedgerClient {
         if (events.isEmpty()) {
             return SendResult.nothingSent();
         }
-        HttpRequest request = HttpRequest.newBuilder(endpoint)
+        return post(endpoint, UsageEventJson.write(events));
+    }
+
+    /**
+     * Sends one batch of quality signals ({@code POST api/integration/v1/quality-signals}); same transport, timeout,
+     * authentication, no-retry and error rules as {@link #send}. The ledger de-duplicates by signal id.
+     *
+     * @param signals between 1 and {@value #MAX_BATCH_SIZE} signals; an empty list sends nothing and returns a
+     *                result with {@code httpStatus} 0
+     * @return what the ledger accepted, ignored as duplicates, and rejected
+     * @throws IllegalArgumentException when the batch has more than {@value #MAX_BATCH_SIZE} signals
+     * @throws LedgerClientException    as for {@link #send}
+     */
+    public SendResult sendQualitySignals(List<QualitySignal> signals) {
+        Objects.requireNonNull(signals, "signals");
+        if (signals.size() > MAX_BATCH_SIZE) {
+            throw new IllegalArgumentException(
+                    "batch has " + signals.size() + " signals, the maximum is " + MAX_BATCH_SIZE);
+        }
+        if (signals.isEmpty()) {
+            return SendResult.nothingSent();
+        }
+        return post(qualityEndpoint, QualitySignalJson.write(signals));
+    }
+
+    private SendResult post(URI target, String json) {
+        HttpRequest request = HttpRequest.newBuilder(target)
                 .timeout(config.timeout())
                 .header("Authorization", authorization)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(UsageEventJson.write(events), StandardCharsets.UTF_8))
+                .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
                 .build();
         HttpResponse<String> response = execute(request);
         int status = response.statusCode();

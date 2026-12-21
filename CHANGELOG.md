@@ -4,6 +4,18 @@ All notable changes to this library are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+### Added
+- `fhg-kit-llm`: quality signals, client side of the ledger's `quality-signals` contract (additive; 0.3.0 API unchanged).
+  - `QualitySignal` record (id, occurredAt, metric, value, source, label, confidence, purpose, model, promptVersion,
+    tenantId, userId, subjectType, subjectId, usageEventId, correlationId, attributes) validated as the contract says
+    (metric and label patterns, finite value, confidence in [0, 1], length limits, at most 32 attributes), with
+    `QualitySignal.builder(id, occurredAt, metric, value, source)` and fluent setters for the optional fields.
+  - `QualitySource` enum (`HUMAN`, `JUDGE`, `MODEL`, `RULE`) and `QualityMetrics` constants for the conventional
+    metric names and labels.
+  - `LedgerClient.sendQualitySignals(List<QualitySignal>)` posts to `api/integration/v1/quality-signals` and returns the
+    same `SendResult`; same auth, timeouts, no-retry and error handling as `send`.
+
 ## [0.3.0] - 2026-11-09
 ### Added
 - `fhg-kit-llm`: `io.github.fhgomes.fhgkit.llm.ledger.export` - one export pass from an application's own table to the

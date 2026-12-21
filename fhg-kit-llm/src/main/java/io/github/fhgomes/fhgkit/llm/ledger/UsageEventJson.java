@@ -120,7 +120,7 @@ final class UsageEventJson {
      * Writes a JSON string. Escapes quote, backslash, every control character, U+2028/U+2029 and unpaired
      * surrogates (which UTF-8 cannot carry); everything else, including paired surrogates, is written as is.
      */
-    private static void string(StringBuilder out, String s) {
+    static void string(StringBuilder out, String s) {
         out.append('"');
         for (int i = 0; i < s.length(); i++) {
             char ch = s.charAt(i);
