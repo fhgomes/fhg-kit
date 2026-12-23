@@ -4,6 +4,16 @@ All notable changes to this library are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+### Added
+- `fhg-kit-llm`: prices from the ledger's catalogue (additive; 0.4.0 API unchanged).
+  - `LedgerClient.fetchPrices()` reads `GET api/integration/v1/prices` into an `InMemoryPriceTable` (source `ai-ledger`).
+    The body is read up to 1 MiB, only ids, strings and numbers are taken, unknown fields are ignored, and one bad row
+    refuses the whole answer. Failures are `LedgerClientException`; the body is never put in a message.
+  - `LedgerPriceTable(LedgerClient, PriceTable fallback)` implements `PriceTable`: lookup answers from the last good
+    catalogue, then from the fallback, and never calls the ledger. `refresh()` replaces the catalogue only when the new
+    one is valid and throws `LedgerClientException` otherwise; scheduling it is the caller's job. Thread-safe.
+
 ## [0.4.0] - 2026-12-21
 ### Added
 - `fhg-kit-llm`: quality signals, client side of the ledger's `quality-signals` contract (additive; 0.3.0 API unchanged).

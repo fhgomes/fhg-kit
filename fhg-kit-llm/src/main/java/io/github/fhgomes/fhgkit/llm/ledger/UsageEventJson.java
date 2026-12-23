@@ -177,6 +177,15 @@ final class UsageEventJson {
         return new SendResult(httpStatus, accepted, duplicates, rejected);
     }
 
+    /**
+     * Reads any JSON document into Map, List, String, BigDecimal, Boolean or null (depth and number length bounded).
+     *
+     * @throws IllegalArgumentException when the text is not valid JSON
+     */
+    static @Nullable Object readDocument(String body) {
+        return new Reader(body).readDocument();
+    }
+
     private static int intField(Map<?, ?> map, String name) {
         if (!(map.get(name) instanceof BigDecimal n)) {
             throw new IllegalArgumentException("response field '" + name + "' is missing or not a number");

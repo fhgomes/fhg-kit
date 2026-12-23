@@ -106,6 +106,18 @@ SendResult result = client.sendQualitySignals(List.of(signal));   // 1..500, sam
 
 Same client, key, timeouts and no-retry rule as `send`; the ledger de-duplicates by signal id. Like usage events, a signal carries ids and numbers, never content.
 
+### Prices from the ledger
+
+Prices change more often than an app is deployed. `LedgerPriceTable` reads the ledger's catalogue and keeps your own table behind it:
+
+```java
+var prices = new LedgerPriceTable(client, fallbackTable);   // lookup: last good catalogue, then the fallback
+try { prices.refresh(); } catch (LedgerClientException e) { /* log the status, keep going */ }
+// call refresh() again on your own schedule; the kit starts no thread
+```
+
+`LedgerClient.fetchPrices()` does one `GET api/integration/v1/prices` and returns an `InMemoryPriceTable`. A non-200, a timeout, a body over 1 MiB, malformed JSON or any bad row throws `LedgerClientException` (never the body in the message) and `refresh()` then leaves the last good catalogue in place. A lookup never calls the ledger and never throws because of it.
+
 ### Cache-aware cost
 
 Prompt caching changes the price of the same prompt by an order of magnitude, so `TokenUsage` can carry the split. `input` is always the **whole** prompt; `cacheRead` and `cacheWrite` are parts of it.

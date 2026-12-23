@@ -1,7 +1,9 @@
 package io.github.fhgomes.fhgkit.llm.ledger;
 
 import io.github.fhgomes.fhgkit.llm.AiUsageEvent;
+import io.github.fhgomes.fhgkit.llm.InMemoryPriceTable;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -33,8 +35,15 @@ public final class LedgerClient {
     /** Quality-signals path, resolved against {@link LedgerClientConfig#baseUri()}. */
     static final String QUALITY_PATH = "api/integration/v1/quality-signals";
 
+    /** Prices path, resolved against {@link LedgerClientConfig#baseUri()}. */
+    static final String PRICES_PATH = "api/integration/v1/prices";
+
+    /** Largest prices answer read, in bytes; a longer body is refused without being parsed. */
+    static final int MAX_PRICES_BYTES = 1 << 20;
+
     private final URI endpoint;
     private final URI qualityEndpoint;
+    private final URI pricesEndpoint;
     private final String authorization;
     private final LedgerClientConfig config;
     private final HttpClient http;
@@ -44,6 +53,7 @@ public final class LedgerClient {
         this.config = Objects.requireNonNull(config, "config");
         this.endpoint = config.baseUri().resolve(INGEST_PATH);
         this.qualityEndpoint = config.baseUri().resolve(QUALITY_PATH);
+        this.pricesEndpoint = config.baseUri().resolve(PRICES_PATH);
         this.authorization = "Bearer " + config.apiKey();
         this.http = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
@@ -97,6 +107,44 @@ public final class LedgerClient {
         return post(qualityEndpoint, QualitySignalJson.write(signals));
     }
 
+    /**
+     * Reads the ledger's price catalogue ({@code GET api/integration/v1/prices}, same bearer key). One call, no retry.
+     *
+     * <p>The answer is external data: it is read up to {@value #MAX_PRICES_BYTES} bytes, values are taken only as ids,
+     * strings and numbers, unknown fields are ignored, and the body is never put in a message or a log. A single bad
+     * row (blank or over-long id, too many aliases, a missing, negative or non-numeric rate, a name used by two
+     * models) refuses the whole answer, so a caller never works with a half-read catalogue.
+     *
+     * @return the catalogue as an {@link InMemoryPriceTable}, sourced {@code "ai-ledger"}
+     * @throws LedgerClientException on a transport error, a timeout, any status other than 200, an oversized body or
+     *                               a body that is not a valid catalogue
+     */
+    public InMemoryPriceTable fetchPrices() {
+        HttpRequest request = HttpRequest.newBuilder(pricesEndpoint)
+                .timeout(config.timeout())
+                .header("Authorization", authorization)
+                .header("Accept", "application/json")
+                .GET()
+                .build();
+        HttpResponse<InputStream> response = execute(request, HttpResponse.BodyHandlers.ofInputStream());
+        int status = response.statusCode();
+        try (InputStream in = response.body()) {
+            if (status != 200) {
+                throw new LedgerClientException("ledger answered HTTP " + status, status);
+            }
+            byte[] bytes = in.readNBytes(MAX_PRICES_BYTES + 1);
+            if (bytes.length > MAX_PRICES_BYTES) {
+                throw new LedgerClientException("ledger prices answer is larger than " + MAX_PRICES_BYTES + " bytes",
+                        status);
+            }
+            return PriceCatalogueJson.parse(new String(bytes, StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException ex) {
+            throw new LedgerClientException("ledger answered HTTP " + status + " with an unreadable prices body", ex);
+        } catch (IOException ex) {
+            throw new LedgerClientException("ledger prices body failed: " + ex.getClass().getSimpleName(), ex);
+        }
+    }
+
     private SendResult post(URI target, String json) {
         HttpRequest request = HttpRequest.newBuilder(target)
                 .timeout(config.timeout())
@@ -105,7 +153,7 @@ public final class LedgerClient {
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8))
                 .build();
-        HttpResponse<String> response = execute(request);
+        HttpResponse<String> response = execute(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         int status = response.statusCode();
         if (status < 200 || status > 299) {
             throw new LedgerClientException("ledger answered HTTP " + status, status);
@@ -117,9 +165,9 @@ public final class LedgerClient {
         }
     }
 
-    private HttpResponse<String> execute(HttpRequest request) {
+    private <T> HttpResponse<T> execute(HttpRequest request, HttpResponse.BodyHandler<T> handler) {
         try {
-            return http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return http.send(request, handler);
         } catch (HttpTimeoutException ex) {
             throw new LedgerClientException("ledger request timed out after " + config.timeout(), ex);
         } catch (IOException ex) {
